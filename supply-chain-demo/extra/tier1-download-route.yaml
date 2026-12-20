@@ -1,0 +1,24 @@
+# Gives tier1's data plane an outside address for its download helper (port 11003),
+# so tier1 can fetch data it has contracted from another company.
+# The stock MVD only exposes this helper for the "consumer" company.
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: httproute-dataplane-download
+  namespace: provider
+spec:
+  parentRefs:
+    - name: provider-gateway
+      namespace: provider
+  hostnames:
+    - dl.provider.localhost
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: dataplane
+          port: 11003
+          weight: 1

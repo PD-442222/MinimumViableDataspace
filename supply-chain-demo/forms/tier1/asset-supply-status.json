@@ -1,0 +1,16 @@
+{
+  "@context": [
+    "https://w3id.org/edc/connector/management/v2"
+  ],
+  "@id": "supply-status",
+  "@type": "Asset",
+  "properties": {
+    "name": "Supply status",
+    "description": "Planned and actual production, closing stock and dispatch, per part, site and date",
+    "contenttype": "application/json",
+    "dataModel": "supply-status",
+    "useCase": "control-tower",
+    "fields": "requestId, companyId, supplierId, siteId, date, partId, plannedProductionQty, actualProductionQty, closingStockQty, dispatchedQty",
+    "updateFrequency": "plans at month start, stock and dispatch near real time"
+  }
+}

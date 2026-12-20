@@ -1,0 +1,15 @@
+{
+  "@context": [
+    "https://w3id.org/edc/connector/management/v2"
+  ],
+  "@id": "offer-capacity-demand",
+  "@type": "ContractDefinition",
+  "accessPolicyId": "only-tier1",
+  "contractPolicyId": "only-tier1",
+  "assetsSelector": {
+    "@type": "Criterion",
+    "operandLeft": "https://w3id.org/edc/v0.0.1/ns/id",
+    "operator": "=",
+    "operandRight": "capacity-demand"
+  }
+}

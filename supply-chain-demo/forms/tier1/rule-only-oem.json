@@ -1,0 +1,29 @@
+{
+  "@context": [
+    "https://w3id.org/edc/connector/management/v2"
+  ],
+  "@type": "PolicyDefinition",
+  "@id": "only-oem",
+  "policy": {
+    "@type": "Set",
+    "permission": [
+      {
+        "action": "use",
+        "constraint": {
+          "and": [
+            {
+              "leftOperand": "MembershipCredential",
+              "operator": "eq",
+              "rightOperand": "active"
+            },
+            {
+              "leftOperand": "PartnerId",
+              "operator": "eq",
+              "rightOperand": "did:web:identityhub.consumer.svc.cluster.local%3A7083:consumer"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

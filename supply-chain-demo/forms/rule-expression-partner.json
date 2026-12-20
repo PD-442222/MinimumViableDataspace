@@ -1,0 +1,15 @@
+{
+  "@context": [
+    "https://w3id.org/edc/connector/management/v2"
+  ],
+  "@type": "CelExpression",
+  "@id": "partner-cel",
+  "leftOperand": "PartnerId",
+  "description": "True when the requesting participant is the named partner",
+  "scopes": [
+    "catalog",
+    "contract.negotiation",
+    "transfer.process"
+  ],
+  "expression": "ctx.agent.id == this.rightOperand"
+}

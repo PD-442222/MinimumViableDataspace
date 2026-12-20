@@ -1,0 +1,15 @@
+{
+  "@context": [
+    "https://w3id.org/edc/connector/management/v2"
+  ],
+  "@id": "offer-supply-status",
+  "@type": "ContractDefinition",
+  "accessPolicyId": "only-oem",
+  "contractPolicyId": "only-oem",
+  "assetsSelector": {
+    "@type": "Criterion",
+    "operandLeft": "https://w3id.org/edc/v0.0.1/ns/id",
+    "operator": "=",
+    "operandRight": "supply-status"
+  }
+}
