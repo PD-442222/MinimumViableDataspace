@@ -1,2 +1,6 @@
 company-tier2/
 test-results.md
+agent/journal/
+agent/inbox/
+agent/scenario-results.md
+__pycache__/
