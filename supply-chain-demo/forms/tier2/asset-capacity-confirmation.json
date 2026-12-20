@@ -1,0 +1,16 @@
+{
+  "@context": [
+    "https://w3id.org/edc/connector/management/v2"
+  ],
+  "@id": "capacity-confirmation",
+  "@type": "Asset",
+  "properties": {
+    "name": "Capacity confirmation",
+    "description": "Capacity this supplier confirms against its customer demand, per part, site and period",
+    "contenttype": "application/json",
+    "dataModel": "capacity-plan",
+    "useCase": "demand-and-capacity",
+    "fields": "requestId, companyId, supplierId, siteId, partId, period, status, demandQty, confirmedCapacityQty",
+    "updateFrequency": "start of year and quarter"
+  }
+}

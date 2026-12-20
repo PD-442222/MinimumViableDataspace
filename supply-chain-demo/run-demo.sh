@@ -3,8 +3,9 @@
 # Supply chain demo on the Minimum Viable Dataspace (MVD).
 #
 # What it does, in order:
-#   1. Sends the forms in ./forms to the two companies (safe to repeat).
-#   2. Runs five tests as the two companies would.
+#   1. Sends the forms in ./forms to the companies (safe to repeat).
+#   2. Runs the tests as the companies would: five between tier1 and oem,
+#      and four more if the third company, tier2, is running (see add-tier2.sh).
 #   3. Writes the outcome to ./test-results.md.
 #
 # It needs the MVD to be running (see the README in this folder) and the tools
@@ -22,15 +23,19 @@ RESULTS="$HERE/test-results.md"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-# --- The two companies ---------------------------------------------------------
+# --- The companies -------------------------------------------------------------
 # tier1 is the MVD's "provider", oem is the MVD's "consumer".
+# tier2 is optional: a renamed copy of "consumer", added by add-tier2.sh.
 TIER1_DOOR=http://cp.provider.localhost            # management door, used by tier1's own staff
 OEM_DOOR=http://cp.consumer.localhost
 TIER1_PARTNER_DOOR=http://controlplane.provider.svc.cluster.local:8082/api/dsp/2025-1   # door for other companies
 OEM_PARTNER_DOOR=http://controlplane.consumer.svc.cluster.local:8082/api/dsp/2025-1
 TIER1_ID='did:web:identityhub.provider.svc.cluster.local%3A7083:provider'
 OEM_ID='did:web:identityhub.consumer.svc.cluster.local%3A7083:consumer'
-TIER2_ID='did:web:identityhub.tier2.svc.cluster.local%3A7083:tier2'   # placeholder, no such company runs yet
+TIER2_ID='did:web:identityhub.tier2.svc.cluster.local%3A7083:tier2'
+TIER2_DOOR=http://cp.tier2.localhost
+TIER2_PARTNER_DOOR=http://controlplane.tier2.svc.cluster.local:8082/api/dsp/2025-1
+TIER2_DOWNLOAD=http://dp.tier2.localhost/api/proxy/flows
 OEM_DOWNLOAD=http://dp.consumer.localhost/api/proxy/flows
 TIER1_DOWNLOAD=http://dl.provider.localhost/api/proxy/flows
 SIGN_IN=http://keycloak.localhost/realms/mvd/protocol/openid-connect/token
@@ -165,6 +170,31 @@ download() {
   done
 }
 
+# fetch <asker's door> <owner's partner door> <owner's id> <asset> <asker's id> <asker's download address>
+# The whole happy path: contract, transfer, download. Sets F_CONTRACT, F_TRANSFER, F_CODE, F_BYTES, F_NOTE.
+fetch() {
+  local n x
+  n="$(request_contract "$1" "$2" "$3" "$4" "$(offer_id "$4")" "$5")"
+  wait_contract "$1" "$n"
+  F_CONTRACT="$C_STATE"
+  x="$(start_transfer "$1" "$2" "$3" "$4" "$C_AGREEMENT")"
+  wait_transfer "$1" "$x"
+  F_TRANSFER="$T_STATE"
+  D_CODE=none; D_BYTES=0
+  [ "$T_STATE" = "STARTED" ] && download "$6/$x/data"
+  F_CODE="$D_CODE"; F_BYTES="$D_BYTES"
+  F_NOTE="agreement \`$C_AGREEMENT\`, transfer \`$x\`. $C_REASON"
+  if [ "$F_CONTRACT" = "FINALIZED" ] && [ "$F_TRANSFER" = "STARTED" ] && [ "$F_CODE" = "200" ]; then F_OK=pass; else F_OK=fail; fi
+}
+
+# go_around <asker's door> <owner's partner door> <owner's id> <asset> <partner named in the owner's rule>
+# Asks for an asset that is not in the asker's catalog, using a made-up offer id. Sets C_STATE, C_REASON.
+go_around() {
+  local n
+  n="$(request_contract "$1" "$2" "$3" "$4" "$(guessed_offer_id "offer-$4" "$4")" "$5")"
+  wait_contract "$1" "$n"
+}
+
 RESULT_LINES=()
 DETAIL_LINES=()
 PASSED=0
@@ -180,7 +210,10 @@ record() {
 
 # --- 1. Set up -----------------------------------------------------------------
 
-echo "Setting up the two companies..."
+HAVE_TIER2=no
+kubectl get namespace tier2 >/dev/null 2>&1 && HAVE_TIER2=yes
+
+echo "Setting up the companies..."
 send_form tier1 "$TIER1_DOOR" /api/mgmt/v5/celexpressions      "$FORMS/rule-expression-partner.json"
 send_form oem   "$OEM_DOOR"   /api/mgmt/v5/celexpressions      "$FORMS/rule-expression-partner.json"
 for f in "$FORMS"/tier1/asset-*.json; do send_form tier1 "$TIER1_DOOR" /api/mgmt/v4/assets "$f"; done
@@ -189,6 +222,12 @@ for f in "$FORMS"/tier1/offer-*.json; do send_form tier1 "$TIER1_DOOR" /api/mgmt
 for f in "$FORMS"/oem/asset-*.json;   do send_form oem "$OEM_DOOR" /api/mgmt/v4/assets "$f"; done
 for f in "$FORMS"/oem/rule-*.json;    do send_form oem "$OEM_DOOR" /api/mgmt/v4/policydefinitions "$f"; done
 for f in "$FORMS"/oem/offer-*.json;   do send_form oem "$OEM_DOOR" /api/mgmt/v4/contractdefinitions "$f"; done
+if [ "$HAVE_TIER2" = "yes" ]; then
+  send_form tier2 "$TIER2_DOOR" /api/mgmt/v5/celexpressions "$FORMS/rule-expression-partner.json"
+  for f in "$FORMS"/tier2/asset-*.json; do send_form tier2 "$TIER2_DOOR" /api/mgmt/v4/assets "$f"; done
+  for f in "$FORMS"/tier2/rule-*.json;  do send_form tier2 "$TIER2_DOOR" /api/mgmt/v4/policydefinitions "$f"; done
+  for f in "$FORMS"/tier2/offer-*.json; do send_form tier2 "$TIER2_DOOR" /api/mgmt/v4/contractdefinitions "$f"; done
+fi
 
 ROUTE_NOTE="$(kubectl apply -f "$HERE/extra/tier1-download-route.yaml" 2>&1 | tail -n1)"
 SETUP_LINES+=("| tier1 | \`extra/tier1-download-route.yaml\` | $ROUTE_NOTE |")
@@ -209,28 +248,19 @@ record 1 "oem looks at tier1's catalog" "sees capacity-confirmation and supply-s
 DETAIL_LINES+=("- Test 1: catalog seen by oem: $SEEN")
 
 # Test 2: direct partner gets a contract and the data
-N="$(request_contract "$OEM_DOOR" "$TIER1_PARTNER_DOOR" "$TIER1_ID" supply-status "$(offer_id supply-status)" "$OEM_ID")"
-wait_contract "$OEM_DOOR" "$N"
-T2_CONTRACT="$C_STATE"; T2_AGREEMENT="$C_AGREEMENT"
-X="$(start_transfer "$OEM_DOOR" "$TIER1_PARTNER_DOOR" "$TIER1_ID" supply-status "$T2_AGREEMENT")"
-wait_transfer "$OEM_DOOR" "$X"
-D_CODE=none; D_BYTES=0
-[ "$T_STATE" = "STARTED" ] && download "$OEM_DOWNLOAD/$X/data"
-if [ "$T2_CONTRACT" = "FINALIZED" ] && [ "$T_STATE" = "STARTED" ] && [ "$D_CODE" = "200" ]; then r=pass; else r=fail; fi
-record 2 "oem contracts supply-status, transfers, downloads" "FINALIZED, STARTED, http 200" "$T2_CONTRACT, $T_STATE, http $D_CODE ($D_BYTES bytes)" "$r"
-DETAIL_LINES+=("- Test 2: agreement \`$T2_AGREEMENT\`, transfer \`$X\`. $C_REASON")
+fetch "$OEM_DOOR" "$TIER1_PARTNER_DOOR" "$TIER1_ID" supply-status "$OEM_ID" "$OEM_DOWNLOAD"
+record 2 "oem contracts supply-status, transfers, downloads" "FINALIZED, STARTED, http 200" "$F_CONTRACT, $F_TRANSFER, http $F_CODE ($F_BYTES bytes)" "$F_OK"
+DETAIL_LINES+=("- Test 2: $F_NOTE")
 
 # Test 3: an asset reserved for another partner
-N="$(request_contract "$OEM_DOOR" "$TIER1_PARTNER_DOOR" "$TIER1_ID" capacity-demand "$(guessed_offer_id offer-capacity-demand capacity-demand)" "$TIER2_ID")"
-wait_contract "$OEM_DOOR" "$N"
+go_around "$OEM_DOOR" "$TIER1_PARTNER_DOOR" "$TIER1_ID" capacity-demand "$TIER2_ID"
 if [ "$C_STATE" = "TERMINATED" ]; then r=pass; else r=fail; fi
 record 3 "oem asks for capacity-demand, which tier1 reserves for tier2" "TERMINATED" "$C_STATE" "$r"
 DETAIL_LINES+=("- Test 3: tier1's reason: $C_REASON")
 
 # Test 4: consent
 BEFORE_LISTED=yes; listed consolidated-tier2-status || BEFORE_LISTED=no
-N="$(request_contract "$OEM_DOOR" "$TIER1_PARTNER_DOOR" "$TIER1_ID" consolidated-tier2-status "$(guessed_offer_id "$CONSENT_OFFER" consolidated-tier2-status)" "$OEM_ID")"
-wait_contract "$OEM_DOOR" "$N"
+go_around "$OEM_DOOR" "$TIER1_PARTNER_DOOR" "$TIER1_ID" consolidated-tier2-status "$OEM_ID"
 BEFORE_STATE="$C_STATE"; BEFORE_REASON="$C_REASON"
 send_form tier1 "$TIER1_DOOR" /api/mgmt/v4/contractdefinitions "$FORMS/tier1/consent/$CONSENT_OFFER.json"
 catalog "$OEM_DOOR" "$TIER1_PARTNER_DOOR" "$TIER1_ID" >/dev/null
@@ -243,16 +273,50 @@ DETAIL_LINES+=("- Test 4: before consent tier1 answered: $BEFORE_REASON. After c
 
 # Test 5: the other direction, tier1 fetches from the oem
 SEEN="$(catalog "$TIER1_DOOR" "$OEM_PARTNER_DOOR" "$OEM_ID")"
-N="$(request_contract "$TIER1_DOOR" "$OEM_PARTNER_DOOR" "$OEM_ID" capacity-demand "$(offer_id capacity-demand)" "$TIER1_ID")"
-wait_contract "$TIER1_DOOR" "$N"
-T5_CONTRACT="$C_STATE"; T5_AGREEMENT="$C_AGREEMENT"
-X="$(start_transfer "$TIER1_DOOR" "$OEM_PARTNER_DOOR" "$OEM_ID" capacity-demand "$T5_AGREEMENT")"
-wait_transfer "$TIER1_DOOR" "$X"
-D_CODE=none; D_BYTES=0
-[ "$T_STATE" = "STARTED" ] && download "$TIER1_DOWNLOAD/$X/data"
-if [ "$T5_CONTRACT" = "FINALIZED" ] && [ "$T_STATE" = "STARTED" ] && [ "$D_CODE" = "200" ]; then r=pass; else r=fail; fi
-record 5 "tier1 fetches capacity-demand from the oem" "FINALIZED, STARTED, http 200" "$T5_CONTRACT, $T_STATE, http $D_CODE ($D_BYTES bytes)" "$r"
-DETAIL_LINES+=("- Test 5: catalog seen by tier1: $SEEN. Agreement \`$T5_AGREEMENT\`, transfer \`$X\`. $C_REASON")
+fetch "$TIER1_DOOR" "$OEM_PARTNER_DOOR" "$OEM_ID" capacity-demand "$TIER1_ID" "$TIER1_DOWNLOAD"
+record 5 "tier1 fetches capacity-demand from the oem" "FINALIZED, STARTED, http 200" "$F_CONTRACT, $F_TRANSFER, http $F_CODE ($F_BYTES bytes)" "$F_OK"
+DETAIL_LINES+=("- Test 5: catalog seen by tier1: $SEEN. $F_NOTE")
+
+if [ "$HAVE_TIER2" = "yes" ]; then
+
+  # Test 6: tier2 fetches the demand tier1 places on it, and sees nothing meant for the oem
+  SEEN="$(catalog "$TIER2_DOOR" "$TIER1_PARTNER_DOOR" "$TIER1_ID")"
+  ONLY_ITS_OWN=yes
+  listed capacity-demand || ONLY_ITS_OWN=no
+  if listed supply-status || listed capacity-confirmation || listed consolidated-tier2-status; then ONLY_ITS_OWN=no; fi
+  fetch "$TIER2_DOOR" "$TIER1_PARTNER_DOOR" "$TIER1_ID" capacity-demand "$TIER2_ID" "$TIER2_DOWNLOAD"
+  if [ "$F_OK" = "pass" ] && [ "$ONLY_ITS_OWN" = "yes" ]; then r=pass; else r=fail; fi
+  record 6 "tier2 fetches capacity-demand from tier1" "sees only capacity-demand; FINALIZED, STARTED, http 200" "sees only its own=$ONLY_ITS_OWN; $F_CONTRACT, $F_TRANSFER, http $F_CODE ($F_BYTES bytes)" "$r"
+  DETAIL_LINES+=("- Test 6: catalog seen by tier2 at tier1: $SEEN. $F_NOTE")
+
+  # Test 7: tier1 fetches supply-status from tier2
+  SEEN="$(catalog "$TIER1_DOOR" "$TIER2_PARTNER_DOOR" "$TIER2_ID")"
+  fetch "$TIER1_DOOR" "$TIER2_PARTNER_DOOR" "$TIER2_ID" supply-status "$TIER1_ID" "$TIER1_DOWNLOAD"
+  record 7 "tier1 fetches supply-status from tier2" "FINALIZED, STARTED, http 200" "$F_CONTRACT, $F_TRANSFER, http $F_CODE ($F_BYTES bytes)" "$F_OK"
+  DETAIL_LINES+=("- Test 7: catalog seen by tier1 at tier2: $SEEN. $F_NOTE")
+
+  # Test 8: the oem goes around tier1 and asks tier2 directly
+  SEEN="$(catalog "$OEM_DOOR" "$TIER2_PARTNER_DOOR" "$TIER2_ID")"
+  HIDDEN=yes
+  if listed supply-status || listed capacity-confirmation; then HIDDEN=no; fi
+  go_around "$OEM_DOOR" "$TIER2_PARTNER_DOOR" "$TIER2_ID" supply-status "$TIER1_ID"
+  if [ "$HIDDEN" = "yes" ] && [ "$C_STATE" = "TERMINATED" ]; then r=pass; else r=fail; fi
+  record 8 "oem skips tier1 and asks tier2 for supply-status" "not listed, TERMINATED" "hidden=$HIDDEN, $C_STATE" "$r"
+  DETAIL_LINES+=("- Test 8: catalog seen by oem at tier2: ${SEEN:-nothing}. tier2's reason: $C_REASON")
+
+  # Test 9: tier2 goes around tier1 and asks the oem directly
+  SEEN="$(catalog "$TIER2_DOOR" "$OEM_PARTNER_DOOR" "$OEM_ID")"
+  HIDDEN=yes
+  listed capacity-demand && HIDDEN=no
+  go_around "$TIER2_DOOR" "$OEM_PARTNER_DOOR" "$OEM_ID" capacity-demand "$TIER1_ID"
+  if [ "$HIDDEN" = "yes" ] && [ "$C_STATE" = "TERMINATED" ]; then r=pass; else r=fail; fi
+  record 9 "tier2 skips tier1 and asks the oem for capacity-demand" "not listed, TERMINATED" "hidden=$HIDDEN, $C_STATE" "$r"
+  DETAIL_LINES+=("- Test 9: catalog seen by tier2 at oem: ${SEEN:-nothing}. oem's reason: $C_REASON")
+
+else
+  DETAIL_LINES+=("- Tests 6 to 9 were skipped: the third company, tier2, is not running. Start it with \`bash supply-chain-demo/add-tier2.sh\`.")
+  echo "Tests 6 to 9 skipped: tier2 is not running (see add-tier2.sh)"
+fi
 
 # --- 3. Results file -----------------------------------------------------------
 
