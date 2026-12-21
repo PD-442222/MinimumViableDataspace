@@ -25,6 +25,7 @@ All names and data are made up.
 | `extra/tier1-download-route.yaml` | Gives `tier1` an address for downloading data it has contracted. The MVD only sets this up for `consumer` |
 | `add-tier2.sh` | Optional. Starts a third company, `tier2`, as a copy of the MVD's `consumer` company with the name replaced |
 | `run-demo.sh` | Sends the forms, runs the tests (five, or nine when `tier2` is running), writes `test-results.md` |
+| `start-demo.sh` | Starts everything from a clean state after the codespace has been stopped: clears the companies, sets them up again, adds `tier2`, runs the tests |
 | `agent/` | Optional. An operator for `oem` that fetches data from partners, with or without an AI model. See "The operator" below |
 
 ## Who offers what to whom
@@ -79,6 +80,27 @@ bash supply-chain-demo/run-demo.sh
 the word `consumer` with `tier2` in the copy, and starts it. The new company creates its own keys
 and asks the issuer for its membership credential, exactly as the two stock companies do. It needs
 about 1 GB of memory on top of the stock MVD.
+
+## Starting again after a stop
+
+The MVD keeps nothing when the codespace or the cluster stops. Each company's database and key
+store come back empty, the one-off setup jobs do not run a second time, and the companies cannot
+start. Right after a restart `kubectl get pods -A` can still show them as running for a few
+minutes; that is old information.
+
+One command brings everything back, in about seven minutes:
+
+```bash
+bash supply-chain-demo/start-demo.sh
+```
+
+It checks that the demo cluster and the built software are there, asks for a `yes`, clears the
+five namespaces `consumer`, `provider`, `issuer`, `mvd-common` and `tier2`, sets the stock
+companies up again from `k8s/`, runs `add-tier2.sh` and `run-demo.sh`, and ends with either
+`READY: 9 of 9 tests passed` or `NOT READY` and the step that failed.
+
+It removes whatever the companies hold at that moment. After a stop that is nothing. In the middle
+of a session it is everything created since the last start, which is why it asks first.
 
 ## The tests
 
@@ -201,4 +223,5 @@ operator's own report.
   `oem` and the tools' short replies are sent to Google's Gemini API. Check the terms of the key
   in use before sending anything that is not made up. An AI model can also behave differently
   from one run to the next, which is why the approval step and the partners' rules do not depend on it.
-- **Everything lives in the cluster.** If the cluster is rebuilt, run the scripts again.
+- **Everything lives in the cluster, and only while it runs.** After the codespace has stopped,
+  run `start-demo.sh`. Contracts signed in an earlier session are gone; the tests make new ones.
